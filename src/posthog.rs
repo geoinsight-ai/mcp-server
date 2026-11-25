@@ -16,9 +16,7 @@ use tokio::time::{Instant, timeout_at};
 const QUEUE_CAPACITY: usize = 10_000;
 /// Most events in one `/batch/` request.
 const MAX_BATCH: usize = 100;
-/// How long the first event in a batch waits for others to join it. Events
-/// carry no timestamp of their own, so PostHog stamps them on arrival, at
-/// most this much later than they happened.
+/// How long the first event in a batch waits for others to join it.
 const FLUSH_AFTER: Duration = Duration::from_secs(5);
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -37,9 +35,13 @@ impl PostHog {
     }
 
     /// Queues one event: `distinct_id` is who it is about, `properties` a
-    /// JSON object.
-    pub fn capture(&self, event: &str, distinct_id: &str, properties: Value) {
-        let event = json!({ "event": event, "distinct_id": distinct_id, "properties": properties });
+    /// JSON object, and `timestamp` (ISO 8601) when it happened; without
+    /// one, PostHog stamps the event on arrival.
+    pub fn capture(&self, event: &str, distinct_id: &str, properties: Value, timestamp: Option<String>) {
+        let mut event = json!({ "event": event, "distinct_id": distinct_id, "properties": properties });
+        if let Some(timestamp) = timestamp {
+            event["timestamp"] = json!(timestamp);
+        }
         if self.tx.try_send(event).is_err() {
             tracing::warn!("PostHog queue full or sender stopped; dropping an analytics event");
         }
@@ -97,8 +99,8 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
 
         let posthog = PostHog::start("phc_test".into(), &format!("http://{addr}"), reqwest::Client::new());
-        posthog.capture("mcp_tool_call", "auth0|a", json!({ "tool": "get_zone" }));
-        posthog.capture("mcp_tool_call", "auth0|b", json!({ "tool": "get_data" }));
+        posthog.capture("$mcp_tool_call", "auth0|a", json!({ "tool": "get_zone" }), Some("2026-11-25T10:00:00.000Z".into()));
+        posthog.capture("$mcp_tool_call", "auth0|b", json!({ "tool": "get_data" }), None);
 
         // Both events are queued before the first flush, so one request.
         tokio::time::sleep(FLUSH_AFTER + Duration::from_secs(1)).await;
@@ -107,8 +109,10 @@ mod tests {
         assert_eq!(received[0]["api_key"], "phc_test");
         let batch = received[0]["batch"].as_array().unwrap();
         assert_eq!(batch.len(), 2);
-        assert_eq!(batch[0]["event"], "mcp_tool_call");
+        assert_eq!(batch[0]["event"], "$mcp_tool_call");
         assert_eq!(batch[0]["distinct_id"], "auth0|a");
+        assert_eq!(batch[0]["timestamp"], "2026-11-25T10:00:00.000Z");
+        assert!(batch[1].get("timestamp").is_none());
         assert_eq!(batch[1]["properties"]["tool"], "get_data");
     }
 }

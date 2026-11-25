@@ -185,7 +185,7 @@ All configuration is via environment variables.
 | `AUTH0_AUDIENCE` | only for `list_insights`/`get_insight` | — | API identifier configured on the Auth0 API (same value the ogc-dggs-api validates as `AUTH0_AUDIENCE`) |
 | `RUST_LOG` | no | `info` | Standard `tracing` filter |
 | `LOG_FORMAT` | no | plain text | `json` writes one JSON object per log line, for counting the [usage logs](#usage-logs) with `jq`. Set in every k8s environment |
-| `POSTHOG_API_KEY` | no | — | HTTP mode only. PostHog project API key (`phc_…`); when set, every tool call is also sent to PostHog as an `mcp_tool_call` event (see [Usage logs](#usage-logs)) |
+| `POSTHOG_API_KEY` | no | — | HTTP mode only. PostHog project API key (`phc_…`); when set, every tool call is also sent to PostHog as a `$mcp_tool_call` event (see [Usage logs](#usage-logs)) |
 | `POSTHOG_HOST` | no | `https://eu.i.posthog.com` | PostHog ingestion host |
 
 The server uses the Auth0 client-credentials (machine-to-machine) grant: it fetches a
@@ -270,19 +270,32 @@ with `usage:` and `tool call` in them.
 ### PostHog
 
 With `POSTHOG_API_KEY` set (HTTP mode only), each call from an authenticated caller is
-also sent to PostHog as an `mcp_tool_call` event. Its `distinct_id` is the caller's
-Auth0 `sub`, and its properties are the fields above plus, for breaking down by:
+also sent to PostHog as a `$mcp_tool_call` event, in the format PostHog's
+[MCP Analytics](https://posthog.com/docs/mcp-analytics/installation/other-languages)
+dashboards read. Its `distinct_id` is the caller's Auth0 `sub`, its `timestamp` the
+moment the call started.
 
 | Property | Meaning |
 | --- | --- |
+| `$mcp_source` | Always `posthog_mcp_analytics`; MCP Analytics ignores events without it |
+| `$mcp_tool_name`, `$mcp_is_error`, `$mcp_duration_ms` | The tool, whether it failed, how long it took |
+| `$session_id` | `ses_` + a hash of the `Mcp-Session-Id` header (the same on every replica), or a fresh id per call without one |
+| `$mcp_server_name` | Which deployment sent it, e.g. `mcp.geoinsight.ai`, to filter one environment |
+| `$mcp_server_version`, `$mcp_server_build` | Crate version, and the image's git commit (`OGC_DGGS_MCP_GIT_SHA`) |
+| `$mcp_client_user_agent`, `$mcp_vendor_client`, `$mcp_protocol_version` | From the `User-Agent`, `X-Anthropic-Client` and `MCP-Protocol-Version` headers |
+| `$mcp_input_keys` | The argument names sent |
+| `$mcp_error_type`, `$mcp_error_status`, `$mcp_error_message` | On failure: `api_4xx`, `api_5xx`, `rate_limited`, `permission`, `timeout`, `validation` or `internal` (`Error` for an `isError` result), the backend's HTTP status, and the message with credentials, emails and IPs masked |
 | `insight` | `get_insight`'s insight, e.g. `ndvi` |
-| `collections` | The collection ids read (`get_data`'s list, or `collection_id`) |
-| `place`, `point`, `bbox` | `point` or `area` (or `none`), with its coordinates |
+| `collections` | The collection ids read, comma-separated |
+| `query` | `list_collections`' search keywords, masked |
+| `place`, `lon`/`lat`, `min_lon`…`max_lat` | `point`, `area` or `none`, with its coordinates |
 | `datetime` | The date or interval asked for |
-| `derived_fields` | The names of the formulas `get_data` was asked to calculate |
-| `arguments` | The full arguments, as an object |
+| `derived_fields` | The names of the formulas `get_data` was asked to calculate, comma-separated |
+| `backend_requests` | Requests sent to ogc-dggs-api for the call |
 | `caller_type` | `m2m` for a machine-to-machine token (`…@clients`, e.g. explore's chat, which stands for all its anonymous users), else `user` |
-| `server` | Which deployment sent it, e.g. `mcp.geoinsight.ai`, to filter one environment |
+
+Properties are kept flat, as PostHog's format asks. The full arguments and responses
+(`$mcp_parameters`, `$mcp_response`) are not sent.
 
 Events are queued and sent in the background in batches (up to 100, or every 5 s), so
 a call never waits on PostHog; if PostHog is down or the queue fills, events are
