@@ -21,3 +21,9 @@ anyhow = "1"
 urlencoding = "2"
 futures = "0.3"
 jsonwebtoken = { version = "10", features = ["aws_lc_rs"] }
+# PostHog MCP Analytics event format (src/usage.rs): the request-start
+# timestamp, the hashed session id, and masking error and search text.
+chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
+sha2 = "0.10"
+uuid = { version = "1", features = ["v7"] }
+regex = "1"
