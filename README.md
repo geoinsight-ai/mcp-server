@@ -185,6 +185,8 @@ All configuration is via environment variables.
 | `AUTH0_AUDIENCE` | only for `list_insights`/`get_insight` | — | API identifier configured on the Auth0 API (same value the ogc-dggs-api validates as `AUTH0_AUDIENCE`) |
 | `RUST_LOG` | no | `info` | Standard `tracing` filter |
 | `LOG_FORMAT` | no | plain text | `json` writes one JSON object per log line, for counting the [usage logs](#usage-logs) with `jq`. Set in every k8s environment |
+| `POSTHOG_API_KEY` | no | — | HTTP mode only. PostHog project API key (`phc_…`); when set, every tool call is also sent to PostHog as an `mcp_tool_call` event (see [Usage logs](#usage-logs)) |
+| `POSTHOG_HOST` | no | `https://eu.i.posthog.com` | PostHog ingestion host |
 
 The server uses the Auth0 client-credentials (machine-to-machine) grant: it fetches a
 token from `https://{AUTH0_DOMAIN}/oauth/token` and caches/refreshes it automatically.
@@ -264,6 +266,28 @@ addresses. They do hold each call's arguments (places, dates, formulas) next to 
 
 Without `LOG_FORMAT=json` (local runs), the same events come out as plain text lines
 with `usage:` and `tool call` in them.
+
+### PostHog
+
+With `POSTHOG_API_KEY` set (HTTP mode only), each call from an authenticated caller is
+also sent to PostHog as an `mcp_tool_call` event. Its `distinct_id` is the caller's
+Auth0 `sub`, and its properties are the fields above plus, for breaking down by:
+
+| Property | Meaning |
+| --- | --- |
+| `insight` | `get_insight`'s insight, e.g. `ndvi` |
+| `collections` | The collection ids read (`get_data`'s list, or `collection_id`) |
+| `place`, `point`, `bbox` | `point` or `area` (or `none`), with its coordinates |
+| `datetime` | The date or interval asked for |
+| `derived_fields` | The names of the formulas `get_data` was asked to calculate |
+| `arguments` | The full arguments, as an object |
+| `caller_type` | `m2m` for a machine-to-machine token (`…@clients`, e.g. explore's chat, which stands for all its anonymous users), else `user` |
+| `server` | Which deployment sent it, e.g. `mcp.geoinsight.ai`, to filter one environment |
+
+Events are queued and sent in the background in batches (up to 100, or every 5 s), so
+a call never waits on PostHog; if PostHog is down or the queue fills, events are
+dropped with a warning and calls carry on. GeoIP is disabled on these events, since
+the request comes from this server, not the user.
 
 ## Build
 

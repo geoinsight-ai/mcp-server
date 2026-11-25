@@ -14,7 +14,7 @@ use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 use crate::bearer_auth::BearerValidator;
 use crate::client::ApiClient;
 use crate::server::DggsServer;
-use crate::usage::CallerId;
+use crate::usage::{Analytics, CallerId};
 
 /// OAuth 2.0 Protected Resource Metadata (RFC 9728), which is how an MCP
 /// client that only has this server's URL (claude.ai connectors) finds out
@@ -67,8 +67,9 @@ pub async fn serve(
     allowed_hosts: Vec<String>,
     validator: Arc<BearerValidator>,
     discovery: Option<OAuthDiscovery>,
+    analytics: Option<Analytics>,
 ) -> anyhow::Result<()> {
-    let server = DggsServer::for_http(client);
+    let server = DggsServer::for_http(client, analytics);
 
     let config = StreamableHttpServerConfig::default().with_allowed_hosts(allowed_hosts);
 
