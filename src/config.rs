@@ -44,7 +44,17 @@ pub enum Transport {
         /// without it, 401s carry no discovery hint and only clients that
         /// already hold a token can connect.
         public_url: Option<String>,
+        /// PostHog project key and ingestion host (`POSTHOG_API_KEY`,
+        /// `POSTHOG_HOST`, default the EU cloud). Unset key: no analytics
+        /// events, only the `usage` log lines.
+        posthog: Option<PostHogConfig>,
     },
+}
+
+#[derive(Debug, Clone)]
+pub struct PostHogConfig {
+    pub api_key: String,
+    pub host: String,
 }
 
 #[derive(Debug, Clone)]
@@ -123,7 +133,16 @@ impl AppConfig {
                 if public_url.is_none() {
                     tracing::warn!("MCP_PUBLIC_URL not set: 401s won't advertise OAuth discovery metadata");
                 }
-                Transport::Http { bind_addr, allowed_hosts, public_url }
+                let posthog = env::var("POSTHOG_API_KEY")
+                    .ok()
+                    .filter(|key| !key.is_empty())
+                    .map(|api_key| PostHogConfig {
+                        api_key,
+                        host: env::var("POSTHOG_HOST")
+                            .map(|host| host.trim_end_matches('/').to_string())
+                            .unwrap_or_else(|_| "https://eu.i.posthog.com".to_string()),
+                    });
+                Transport::Http { bind_addr, allowed_hosts, public_url, posthog }
             }
             other => panic!("MCP_TRANSPORT must be \"stdio\" or \"http\", got {other:?}"),
         };

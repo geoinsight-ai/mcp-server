@@ -110,6 +110,8 @@ pub struct DggsServer {
     // dead-code analysis doesn't see through the macro expansion.
     #[allow(dead_code)]
     tool_router: ToolRouter<Self>,
+    /// HTTP only, and only with `POSTHOG_API_KEY` set (`src/usage.rs`).
+    analytics: Option<Arc<crate::usage::Analytics>>,
 }
 
 impl DggsServer {
@@ -119,16 +121,18 @@ impl DggsServer {
         Self {
             client: Arc::new(client),
             tool_router: Self::data_tools() + Self::stats_router(),
+            analytics: None,
         }
     }
 
     /// Every tool except `get_call_stats`: over HTTP one process serves every
     /// customer, so its process-wide request count would expose all of
     /// their load to each of them.
-    pub fn for_http(client: ApiClient) -> Self {
+    pub fn for_http(client: ApiClient, analytics: Option<crate::usage::Analytics>) -> Self {
         Self {
             client: Arc::new(client),
             tool_router: Self::data_tools(),
+            analytics: analytics.map(Arc::new),
         }
     }
 
@@ -147,7 +151,7 @@ impl ServerHandler for DggsServer {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let (logged, ctx) = (request.clone(), context.clone());
-        crate::usage::record(&logged, &ctx, self.tool_router.call(ToolCallContext::new(self, request, context))).await
+        crate::usage::record(&logged, &ctx, self.analytics.as_deref(), self.tool_router.call(ToolCallContext::new(self, request, context))).await
     }
 
     fn get_info(&self) -> ServerInfo {
@@ -161,7 +165,7 @@ impl ServerHandler for DggsServer {
              unaggregated per-zone values. If no insight covers what the user asks for (an \
              index, a ratio, a difference), write the formula yourself: read the fields and \
              the description with get_collection, then pass get_data's `derived_fields` and \
-             the API calculates it for each zone; list_collections(the place's lon/lat or bbox) \
+             the API calculates it for each zone; list_collections(the place's lon/lat or bbox, plus a keyword `query`) \
              finds the collections with data there, and get_collection their fields. list_zones \
              and get_zone move around the DGGS grid itself (the zones covering a place, a \
              zone's parent, children and neighbours) without reading any data. In stdio mode, list_insights and \
@@ -215,7 +219,7 @@ mod tests {
     #[test]
     fn call_stats_are_only_exposed_over_stdio() {
         let stdio = DggsServer::for_stdio(client());
-        let http = DggsServer::for_http(client());
+        let http = DggsServer::for_http(client(), None);
 
         assert!(stdio.tool_router.has_route("get_call_stats"));
         assert!(!http.tool_router.has_route("get_call_stats"));
