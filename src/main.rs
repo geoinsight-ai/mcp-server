@@ -49,7 +49,7 @@ async fn main() -> anyhow::Result<()> {
             let service = server.serve(rmcp::transport::stdio()).await?;
             service.waiting().await?;
         }
-        Transport::Http { bind_addr, allowed_hosts, public_url, posthog } => {
+        Transport::Http { bind_addr, allowed_hosts, public_url, posthog, docs_url } => {
             // Checked in AppConfig::from_env(): HTTP mode always has
             // http_auth set, or the process already panicked at startup.
             let http_auth = config
@@ -62,6 +62,7 @@ async fn main() -> anyhow::Result<()> {
                 %bind_addr,
                 ?allowed_hosts,
                 ?public_url,
+                ?docs_url,
                 posthog = posthog.is_some(),
                 "starting ogc-dggs-mcp (http)"
             );
@@ -78,7 +79,7 @@ async fn main() -> anyhow::Result<()> {
             });
             let discovery = public_url.map(|url| http_transport::OAuthDiscovery::new(&url, &http_auth.domain));
             let validator = Arc::new(BearerValidator::new(http_auth, reqwest::Client::new()));
-            http_transport::serve(client, bind_addr, allowed_hosts, validator, discovery, analytics).await?;
+            http_transport::serve(client, bind_addr, allowed_hosts, validator, discovery, docs_url, analytics).await?;
         }
     }
 
