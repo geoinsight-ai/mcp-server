@@ -4,10 +4,10 @@ use std::sync::Arc;
 use axum::body::Body;
 use axum::extract::{Request, State};
 use axum::middleware::{self, Next};
-use axum::response::{IntoResponse, Json, Response};
+use axum::response::{IntoResponse, Json, Redirect, Response};
 use axum::routing::get;
 use axum::Router;
-use http::{HeaderValue, StatusCode, header::{AUTHORIZATION, WWW_AUTHENTICATE}};
+use http::{HeaderMap, HeaderValue, StatusCode, header::{ACCEPT, AUTHORIZATION, WWW_AUTHENTICATE}};
 use rmcp::transport::streamable_http_server::session::local::LocalSessionManager;
 use rmcp::transport::{StreamableHttpServerConfig, StreamableHttpService};
 
@@ -52,6 +52,8 @@ impl OAuthDiscovery {
 struct AuthState {
     validator: Arc<BearerValidator>,
     discovery: Option<OAuthDiscovery>,
+    /// Where a browser tab without a token is sent instead of a bare 401.
+    docs_url: Option<String>,
 }
 
 /// Runs the customer-facing HTTP transport: `POST/GET /mcp` behind a bearer
@@ -67,6 +69,7 @@ pub async fn serve(
     allowed_hosts: Vec<String>,
     validator: Arc<BearerValidator>,
     discovery: Option<OAuthDiscovery>,
+    docs_url: Option<String>,
     analytics: Option<Analytics>,
 ) -> anyhow::Result<()> {
     let server = DggsServer::for_http(client, analytics);
@@ -82,7 +85,7 @@ pub async fn serve(
     let protected = Router::new()
         .nest_service("/mcp", mcp_service)
         .layer(middleware::from_fn_with_state(
-            AuthState { validator, discovery: discovery.clone() },
+            AuthState { validator, discovery: discovery.clone(), docs_url },
             require_bearer,
         ));
 
@@ -107,7 +110,7 @@ pub async fn serve(
 }
 
 async fn require_bearer(
-    State(AuthState { validator, discovery }): State<AuthState>,
+    State(AuthState { validator, discovery, docs_url }): State<AuthState>,
     mut request: Request<Body>,
     next: Next,
 ) -> Response {
@@ -117,6 +120,9 @@ async fn require_bearer(
         .and_then(|v| v.to_str().ok())
         .map(|v| v.strip_prefix("Bearer ").unwrap_or(v).to_string())
     else {
+        if let Some(docs_url) = docs_url.filter(|_| wants_html(request.headers())) {
+            return Redirect::to(&docs_url).into_response();
+        }
         return unauthorized(discovery.as_ref());
     };
 
@@ -137,6 +143,16 @@ async fn require_bearer(
     }
 }
 
+/// A browser navigation (`Accept: text/html`), as opposed to an MCP client,
+/// which asks for `application/json` / `text/event-stream` and needs the 401
+/// plus `WWW-Authenticate` to start its OAuth flow.
+fn wants_html(headers: &HeaderMap) -> bool {
+    headers
+        .get(ACCEPT)
+        .and_then(|v| v.to_str().ok())
+        .is_some_and(|accept| accept.contains("text/html"))
+}
+
 fn unauthorized(discovery: Option<&OAuthDiscovery>) -> Response {
     // Same wording ogc-dggs-api itself uses for an unauthenticated request
     // (`adapters/http/auth_extractor.rs`), so the product has one consistent
@@ -151,6 +167,18 @@ fn unauthorized(discovery: Option<&OAuthDiscovery>) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_browser_navigations_want_html() {
+        let accepting = |value: &'static str| {
+            let mut headers = HeaderMap::new();
+            headers.insert(ACCEPT, HeaderValue::from_static(value));
+            headers
+        };
+        assert!(wants_html(&accepting("text/html,application/xhtml+xml,*/*;q=0.8")));
+        assert!(!wants_html(&accepting("application/json, text/event-stream")));
+        assert!(!wants_html(&HeaderMap::new()));
+    }
 
     #[test]
     fn discovery_points_the_challenge_at_metadata_naming_auth0() {
