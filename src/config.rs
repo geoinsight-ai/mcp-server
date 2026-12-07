@@ -48,6 +48,10 @@ pub enum Transport {
         /// `POSTHOG_HOST`, default the EU cloud). Unset key: no analytics
         /// events, only the `usage` log lines.
         posthog: Option<PostHogConfig>,
+        /// Page a browser tab opening the MCP URL is redirected to
+        /// (`MCP_DOCS_URL`), e.g. the docs on adding it to an AI assistant.
+        /// Unset: browsers get the same 401 as MCP clients.
+        docs_url: Option<String>,
     },
 }
 
@@ -142,7 +146,8 @@ impl AppConfig {
                             .map(|host| host.trim_end_matches('/').to_string())
                             .unwrap_or_else(|_| "https://eu.i.posthog.com".to_string()),
                     });
-                Transport::Http { bind_addr, allowed_hosts, public_url, posthog }
+                let docs_url = env::var("MCP_DOCS_URL").ok().filter(|url| !url.is_empty());
+                Transport::Http { bind_addr, allowed_hosts, public_url, posthog, docs_url }
             }
             other => panic!("MCP_TRANSPORT must be \"stdio\" or \"http\", got {other:?}"),
         };

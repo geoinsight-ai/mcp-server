@@ -187,6 +187,7 @@ All configuration is via environment variables.
 | `LOG_FORMAT` | no | plain text | `json` writes one JSON object per log line, for counting the [usage logs](#usage-logs) with `jq`. Set in every k8s environment |
 | `POSTHOG_API_KEY` | no | — | HTTP mode only. PostHog project API key (`phc_…`); when set, every tool call is also sent to PostHog as a `$mcp_tool_call` event (see [Usage logs](#usage-logs)) |
 | `POSTHOG_HOST` | no | `https://eu.i.posthog.com` | PostHog ingestion host |
+| `MCP_DOCS_URL` | no | — | HTTP mode only. Page a browser tab opening the MCP URL is redirected to (e.g. docs on adding the connector). Unset: browsers get the same 401 as MCP clients |
 
 The server uses the Auth0 client-credentials (machine-to-machine) grant: it fetches a
 token from `https://{AUTH0_DOMAIN}/oauth/token` and caches/refreshes it automatically.
